@@ -65,7 +65,9 @@ function ModeSec({ mode, onMode, onSay }: Props) {
 function BudgetSec() {
   const [month, setMonth] = useState(monthKey(todayStr()));
   const [lines, setLines] = useState<BudgetLine[] | null>(null);
+  const [edit, setEdit] = useState<string | null>(null);
   useEffect(() => {
+    setLines(null);
     void (async () => {
       const cur = await getSetting<BudgetLine[] | null>(`budget:${month}`, null);
       if (cur) { setLines(cur); return; }
@@ -78,31 +80,48 @@ function BudgetSec() {
   const t = totals(lines);
   const set = (id: string, k: 'planned' | 'used', v: string) => save(lines.map((l) => (l.id === id ? { ...l, [k]: Math.max(0, Number(v.replace(/[^\d]/g, '')) || 0) } : l)));
   const label = new Date(`${month}-01T00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const nextMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; };
+  const left = t.planned - t.used;
+  const pctAll = t.planned ? Math.min(1, t.used / t.planned) : 0;
   return (
-    <>
-      <div className="bar">
-        <span className="wk-range">{label}</span>
-        <input className="month" type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" />
+    <div className="wk2">
+      <div className="wk-nav">
+        <button className="icon sm" onClick={() => setMonth(prevMonth(month))} aria-label="Previous month">‹</button>
+        <button className="wk-label" disabled={month === monthKey(todayStr())} onClick={() => setMonth(monthKey(todayStr()))}>{label}</button>
+        <button className="icon sm" onClick={() => setMonth(nextMonth(month))} aria-label="Next month">›</button>
       </div>
-      <div className="kpis two">
-        <div><span>Planned</span><b>{kes(t.planned)}</b></div>
-        <div><span>Used so far</span><b className={t.used > t.planned && t.planned > 0 ? 'bad' : ''}>{kes(t.used)}</b></div>
-      </div>
-      <p className="fine">No logging every spend: update "used so far" whenever you like. A new month copies your planned amounts.</p>
-      {lines.map((l) => {
-        const pct = l.planned ? Math.min(1.2, l.used / l.planned) : 0;
-        return (
-          <div key={l.id} className="bl">
-            <div className="bl-top"><b>{l.name}</b><span className={pct > 1 ? 'bad' : ''}>{l.planned ? `${Math.round(pct * 100)}%` : ''}</span></div>
-            <div className="bl-track"><motion.i animate={{ width: `${Math.min(100, pct * 100)}%` }} className={pct > 1 ? 'over' : ''} /></div>
-            <div className="bl-in">
-              <label className="fld"><span>Planned (KES)</span><input inputMode="numeric" value={l.planned || ''} placeholder="0" onChange={(e) => set(l.id, 'planned', e.target.value)} /></label>
-              <label className="fld"><span>Used so far</span><input inputMode="numeric" value={l.used || ''} placeholder="0" onChange={(e) => set(l.id, 'used', e.target.value)} /></label>
+      <section className="card2 hero">
+        <span className="k">{left >= 0 ? 'Left to use' : 'Over plan by'}</span>
+        <b className={`big ${left < 0 ? 'bad' : ''}`}>{kes(Math.abs(left))}</b>
+        <span className="k">{kes(t.used)} used of {kes(t.planned)}</span>
+        <div className="track"><motion.i className={left < 0 ? 'over' : ''} animate={{ width: `${pctAll * 100}%` }} /></div>
+      </section>
+      <p className="fine" style={{ margin: '12px 4px' }}>Tap a line to update it. No need to log every spend; a new month copies your plan.</p>
+      <div className="list">
+        {lines.map((l) => {
+          const pct = l.planned ? l.used / l.planned : 0;
+          const open = edit === l.id;
+          return (
+            <div key={l.id} className="bl2">
+              <button className="li" onClick={() => { setEdit(open ? null : l.id); sound.pop(); }} aria-expanded={open}>
+                <span className="ar2"><span className="ar2-top"><b>{l.name}</b><small className={pct > 1 ? 'bad' : ''}>{l.planned ? `${kes(l.used)} / ${kes(l.planned)}` : 'Set a plan'}</small></span>
+                  <span className="ar2-track"><motion.i className={pct > 1 ? 'over' : ''} animate={{ width: `${Math.min(100, pct * 100)}%` }} /></span></span>
+              </button>
+              <AnimatePresence initial={false}>
+                {open && (
+                  <motion.div className="bl2-edit" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
+                    <div className="row-btns">
+                      <label className="fld"><span>Planned (KES)</span><input inputMode="numeric" value={l.planned || ''} placeholder="0" onChange={(e) => set(l.id, 'planned', e.target.value)} /></label>
+                      <label className="fld"><span>Used so far</span><input inputMode="numeric" value={l.used || ''} placeholder="0" onChange={(e) => set(l.id, 'used', e.target.value)} /></label>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
-          </div>
-        );
-      })}
-    </>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -127,11 +146,13 @@ function MealsSec() {
           </button>
         ))}
       </div>
-      {SLOTS.map((s) => (
-        <label key={s} className="fld"><span>{s[0].toUpperCase() + s.slice(1)}</span>
-          <input value={meals[day]?.[s] ?? ''} onChange={(e) => upd(s, e.target.value)} placeholder={s === 'breakfast' ? 'e.g. eggs, toast, tea' : s === 'lunch' ? 'e.g. rice & beans' : 'e.g. ugali, sukuma, fish'} />
-        </label>
-      ))}
+      <div className="list meals">
+        {SLOTS.map((s) => (
+          <label key={s} className="meal"><span>{s[0].toUpperCase() + s.slice(1)}</span>
+            <input value={meals[day]?.[s] ?? ''} onChange={(e) => upd(s, e.target.value)} placeholder={s === 'breakfast' ? 'e.g. eggs, toast, tea' : s === 'lunch' ? 'e.g. rice & beans' : 'e.g. ugali, sukuma, fish'} />
+          </label>
+        ))}
+      </div>
     </>
   );
 }
@@ -183,7 +204,7 @@ function DataSec({ onSay }: { onSay: (l: string) => void }) {
       )}
       <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void restore(f); e.target.value = ''; }} />
       <Reminders />
-      <p className="fine">Weekly report export and the fingerprint image are on the Week tab.</p>
+      <p className="fine">Weekly report export and the fingerprint image are in Your week.</p>
       {msg && <div className="err" role="status">{msg}</div>}
     </>
   );

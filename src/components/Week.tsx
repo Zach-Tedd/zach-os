@@ -7,159 +7,127 @@ import { db } from '../data/db';
 import type { Block } from '../core/blocks';
 import type { Session } from '../core/focus';
 import { addDays, fmtDur, prettyDate, todayStr } from '../core/time';
-import { demoWeek, levelOf, weekDays, weekMarkdown, weekStats } from '../core/week';
-import { AREAS } from '../core/areas';
+import { demoWeek, weekDays, weekMarkdown, weekStats } from '../core/week';
 import { AreaIcon } from './icons';
 import { Wrapped } from './Wrapped';
 import { sound } from '../core/feel';
+
+const short = (d: string) => prettyDate(d).split(' ').slice(1).join(' ');
 
 export function Week() {
   const [anchor, setAnchor] = useState(todayStr());
   const [demo, setDemo] = useState(false);
   const [wrapped, setWrapped] = useState(false);
-  const [heatArea, setHeatArea] = useState<string>('all');
+  const [extras, setExtras] = useState(false);
   const [note, setNote] = useState('');
   const fp = useRef<SVGSVGElement>(null);
   const days = useMemo(() => weekDays(anchor), [anchor]);
-  const from = addDays(days[0], -49);
 
-  const realBlocks = useLiveQuery(() => db.blocks.where('date').between(from, days[6], true, true).toArray().catch(() => [] as Block[]), [from, days[6]]) ?? [];
+  const realBlocks = useLiveQuery(() => db.blocks.where('date').between(days[0], days[6], true, true).toArray().catch(() => [] as Block[]), [days[0]]) ?? [];
   const realSessions = useLiveQuery(() => db.sessions.where('date').between(days[0], days[6], true, true).toArray().catch(() => [] as Session[]), [days[0]]) ?? [];
-  const allDone = useLiveQuery(() => db.blocks.where('status').equals('done').toArray().catch(() => [] as Block[]), []) ?? [];
-
   const demoData = useMemo(() => (demo ? demoWeek(days) : null), [demo, days]);
   const blocks = demoData ? demoData.blocks : realBlocks;
   const sessions = demoData ? demoData.sessions : realSessions;
   const s = useMemo(() => weekStats(days, blocks, sessions), [days, blocks, sessions]);
   const empty = !demo && s.blocksDone < 3;
-
-  // heatmap: 8 weeks x 7 days
-  const heatDays = useMemo(() => Array.from({ length: 56 }, (_, i) => addDays(days[0], i - 49)), [days]);
-  const heat = useMemo(() => {
-    const src = demo ? blocks : realBlocks;
-    const m = new Map<string, number>();
-    src.filter((b) => b.status === 'done' && b.areaId !== 'rest' && (heatArea === 'all' || b.areaId === heatArea))
-      .forEach((b) => m.set(b.date, (m.get(b.date) ?? 0) + b.duration));
-    return m;
-  }, [demo, blocks, realBlocks, heatArea]);
-  const heatColor = heatArea === 'all' ? '#C6F432' : AREAS.find((a) => a.id === heatArea)!.color;
-  const maxHeat = Math.max(60, ...heat.values());
-
-  const totals = useMemo(() => {
-    const src = demo ? blocks : allDone;
-    const m = new Map<string, number>();
-    src.filter((b) => b.status === 'done').forEach((b) => m.set(b.areaId, (m.get(b.areaId) ?? 0) + b.duration));
-    return m;
-  }, [demo, blocks, allDone]);
-  const maxArea = Math.max(60, ...s.areas.map((a) => Math.max(a.done, a.planned)));
   const isThisWeek = days.includes(todayStr());
+  const today = todayStr();
+
+  const pct = s.plannedMin ? Math.min(1, s.doneMin / s.plannedMin) : 0;
+  const maxDay = Math.max(60, ...s.perDay.map((d) => d.done));
+  const areas = s.areas.filter((a) => a.planned > 0 || a.done > 0);
+  const maxArea = Math.max(60, ...areas.map((a) => Math.max(a.done, a.planned)));
+  const topReason = s.reasons[0];
 
   return (
-    <div className="week">
-      <div className="bar">
-        <div className="daynav">
-          <button className="icon sm" onClick={() => setAnchor(addDays(days[0], -7))} aria-label="Previous week">‹</button>
-          <span className="wk-range">{prettyDate(days[0]).split(' ').slice(1).join(' ')} – {prettyDate(days[6]).split(' ').slice(1).join(' ')}</span>
-          <button className="icon sm" onClick={() => setAnchor(addDays(days[0], 7))} aria-label="Next week">›</button>
-        </div>
-        {!isThisWeek && <button className="linkbtn" onClick={() => setAnchor(todayStr())}>This week</button>}
+    <div className="wk2">
+      <div className="wk-nav">
+        <button className="icon sm" onClick={() => setAnchor(addDays(days[0], -7))} aria-label="Previous week">‹</button>
+        <button className="wk-label" onClick={() => setAnchor(todayStr())} disabled={isThisWeek}>
+          {isThisWeek ? 'This week' : `${short(days[0])} – ${short(days[6])}`}
+        </button>
+        <button className="icon sm" onClick={() => setAnchor(addDays(days[0], 7))} aria-label="Next week">›</button>
       </div>
 
-      <motion.button className="wrap-cta" onClick={() => { setWrapped(true); sound.done(); }} whileTap={{ scale: 0.97 }}
-        initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-        <motion.span className="wrap-glow" animate={{ rotate: 360 }} transition={{ duration: 8, repeat: Infinity, ease: 'linear' }} />
-        <span className="wrap-in"><b>Play your week, wrapped</b><small>{demo ? 'demo data' : 'story cards of your week'}</small></span>
-        <span className="wrap-play">▶</span>
-      </motion.button>
+      {demo && <div className="note-soft">Showing a demo week, nothing saved. <button className="linkbtn on" onClick={() => setDemo(false)}>Back to my data</button></div>}
+
+      <section className="card2 hero">
+        <span className="k">Real work done</span>
+        <b className="big">{fmtDur(s.doneMin)}</b>
+        <span className="k">of {fmtDur(s.plannedMin)} planned</span>
+        <div className="track"><motion.i initial={{ width: 0 }} animate={{ width: `${pct * 100}%` }} transition={{ duration: 0.8, ease: 'easeOut' }} /></div>
+        <div className="hero-sub">
+          <span><b>{s.blocksDone}</b>/{s.blocksTotal} activities</span>
+          <span><b>{s.moved}</b> moved</span>
+          <span><b>{fmtDur(s.lostMin)}</b> lost in focus</span>
+        </div>
+      </section>
 
       {empty && (
-        <div className="empty">
-          Not much logged this week yet. Mark blocks done and lock in, and your report fills itself.
-          <button className="linkbtn on" onClick={() => setDemo(true)}>See it with a demo week</button>
-        </div>
+        <div className="note-soft">Not much logged yet. Tick activities off and use Focus, and this fills itself.
+          <button className="linkbtn on" onClick={() => setDemo(true)}>See a demo week</button></div>
       )}
-      {demo && <div className="empty demo">Showing a demo week (not saved). <button className="linkbtn on" onClick={() => setDemo(false)}>Back to my data</button></div>}
 
-      <div className="kpis">
-        <div><span>Work done</span><b>{fmtDur(s.doneMin)}</b><small>of {fmtDur(s.plannedMin)} planned</small></div>
-        <div><span>Blocks</span><b>{s.blocksDone}/{s.blocksTotal}</b><small>{s.moved} moved</small></div>
-        <div><span>Lost time</span><b className="bad">{fmtDur(s.lostMin)}</b><small>in focus sessions</small></div>
-      </div>
-
-      <h3 className="h3">Where your time went <small>bar = done · outline = plan</small></h3>
-      <div className="areas">
-        {s.areas.map((a, i) => (
-          <div key={a.id} className="ar" style={{ ['--area' as string]: a.color }}>
-            <div className="ar-top"><span><AreaIcon id={a.id} size={14} color={a.color} /> {a.name}</span><span>{fmtDur(a.done)} <em>/ {fmtDur(a.planned)}</em></span></div>
-            <div className="ar-track">
-              <div className="ar-plan" style={{ width: `${(a.planned / maxArea) * 100}%` }} />
-              <motion.div className="ar-done" initial={{ width: 0 }} animate={{ width: `${(a.done / maxArea) * 100}%` }} transition={{ duration: 0.8, delay: i * 0.05, ease: 'easeOut' }} />
+      <section className="t-sec">
+        <div className="t-sec-h"><h2>Your days</h2>{s.bestDay && s.bestDay.done > 0 && <span className="t-sum">Best: {prettyDate(s.bestDay.date).split(' ')[0]}</span>}</div>
+        <div className="days7" role="img" aria-label={s.perDay.map((d) => `${prettyDate(d.date).split(' ')[0]} ${fmtDur(d.done)}`).join(', ')}>
+          {s.perDay.map((d, i) => (
+            <div key={d.date} className={`d7 ${d.date === today ? 'today' : ''}`} title={`${prettyDate(d.date)}: ${fmtDur(d.done)}`}>
+              <div className="d7-bar"><motion.i initial={{ height: 0 }} animate={{ height: `${(d.done / maxDay) * 100}%` }} transition={{ duration: 0.6, delay: i * 0.04 }} /></div>
+              <span>{prettyDate(d.date).slice(0, 1)}</span>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </section>
 
-      {s.reasons.length > 0 && (
-        <div className="card-s">
-          <div className="h4">Why blocks were missed</div>
-          {s.reasons.slice(0, 4).map((r) => <div key={r.reason} className="rs"><span>{r.reason}</span><b>{r.count}×</b></div>)}
+      {areas.length > 0 && (
+        <section className="t-sec">
+          <div className="t-sec-h"><h2>Where your time went</h2><span className="t-sum">done / planned</span></div>
+          <div className="list">
+            {areas.map((a) => (
+              <div key={a.id} className="li static" style={{ ['--area' as string]: a.color }}>
+                <span className="row-ic"><AreaIcon id={a.id} size={16} color={a.color} /></span>
+                <span className="ar2"><span className="ar2-top"><b>{a.name}</b><small>{fmtDur(a.done)} / {fmtDur(a.planned)}</small></span>
+                  <span className="ar2-track"><i style={{ width: `${(a.planned / maxArea) * 100}%` }} className="plan" /><motion.i initial={{ width: 0 }} animate={{ width: `${(a.done / maxArea) * 100}%` }} /></span></span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(s.weakest || topReason) && (
+        <div className="insight">
+          <span className="hg-name">Home Girl noticed</span>
+          {s.weakest && <>{s.weakest.name} got {Math.round((s.weakest.done / Math.max(1, s.weakest.planned)) * 100)}% of its plan. Try it in your sharpest hours next week. </>}
+          {topReason && <>Most missed because: {topReason.reason.toLowerCase()} ({topReason.count}×).</>}
         </div>
       )}
-      {s.weakest && (
-        <div className="pattern">
-          <b>Pattern:</b> {s.weakest.name} got {Math.round((s.weakest.done / s.weakest.planned) * 100)}% of its plan. Try moving it to your sharpest hours next week.
-        </div>
-      )}
 
-      <h3 className="h3">Consistency <small>last 8 weeks</small></h3>
-      <div className="chips small">
-        <button className={`chip ${heatArea === 'all' ? 'sel' : ''}`} onClick={() => setHeatArea('all')}>All</button>
-        {AREAS.filter((a) => a.id !== 'rest').map((a) => (
-          <button key={a.id} className={`chip ${heatArea === a.id ? 'sel' : ''}`} style={{ ['--area' as string]: a.color }} onClick={() => setHeatArea(a.id)}>{a.name.split(' ')[0]}</button>
-        ))}
+      <div className="list" style={{ marginTop: 16 }}>
+        <button className="li" onClick={() => { setWrapped(true); sound.done(); }}><span><b>Play your week, wrapped</b><small>Story cards you can share</small></span><span className="chev">▶</span></button>
+        <button className="li" onClick={() => setExtras(!extras)} aria-expanded={extras}><span><b>Export & fingerprint</b><small>Report file and your week as art</small></span><span className="chev">{extras ? '⌃' : '⌄'}</span></button>
       </div>
-      <div className="heat">
-        {Array.from({ length: 8 }, (_, w) => (
-          <div key={w} className="heat-col">
-            {heatDays.slice(w * 7, w * 7 + 7).map((d, k) => {
-              const v = heat.get(d) ?? 0;
-              return <motion.i key={d} title={`${d}: ${fmtDur(v)}`} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: (w * 7 + k) * 0.006 }}
-                style={{ background: v ? `color-mix(in srgb, ${heatColor} ${20 + (v / maxHeat) * 80}%, var(--track))` : 'var(--track)' }} />;
-            })}
-          </div>
-        ))}
-      </div>
-
-      <h3 className="h3">Week fingerprint <small>unique to how you worked</small></h3>
-      <div className="fp"><Fingerprint ref={fp} days={days} blocks={blocks} size={260} /></div>
-      <div className="row-btns">
-        <button className="btn glass" onClick={async () => {
-          const md = weekMarkdown(s, fmtDur, (d) => prettyDate(d).split(' ')[0]);
-          const ok = download(`week-${days[0]}.md`, md, 'text/markdown');
-          setNote(ok ? 'Report saved.' : (await copy(md)) ? 'Report copied: paste it anywhere.' : 'Couldn\u2019t export here.'); sound.pop();
-        }}>Export report</button>
-        <button className="btn glass" onClick={async () => {
-          if (!fp.current) return;
-          const svg = new XMLSerializer().serializeToString(fp.current);
-          const ok = download(`fingerprint-${days[0]}.svg`, svg, 'image/svg+xml');
-          setNote(ok ? 'Fingerprint saved. Share it on LinkedIn!' : (await copy(svg)) ? 'Image code copied.' : 'Couldn\u2019t save here.'); sound.pop();
-        }}>Save fingerprint</button>
-      </div>
-      {note && <p className="fine">{note}</p>}
-
-      <h3 className="h3">Levels</h3>
-      <div className="levels">
-        {AREAS.filter((a) => a.id !== 'rest').map((a) => {
-          const l = levelOf(totals.get(a.id) ?? 0);
-          return (
-            <div key={a.id} className="lv" style={{ ['--area' as string]: a.color }}>
-              <span className="lv-ic"><AreaIcon id={a.id} size={16} color={a.color} /></span>
-              <span className="lv-main"><span>{a.name}</span><span className="lv-bar"><motion.i initial={{ width: 0 }} animate={{ width: `${l.into * 100}%` }} transition={{ duration: 0.8 }} /></span></span>
-              <b>Lv {l.level}</b>
+      <AnimatePresence initial={false}>
+        {extras && (
+          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} style={{ overflow: 'hidden' }}>
+            <div className="fp"><Fingerprint ref={fp} days={days} blocks={blocks} size={240} /></div>
+            <div className="row-btns">
+              <button className="btn quiet" onClick={async () => {
+                const md = weekMarkdown(s, fmtDur, (d) => prettyDate(d).split(' ')[0]);
+                const ok = download(`week-${days[0]}.md`, md, 'text/markdown');
+                setNote(ok ? 'Report saved.' : (await copy(md)) ? 'Report copied: paste it anywhere.' : 'Couldn’t export here.'); sound.pop();
+              }}>Export report</button>
+              <button className="btn quiet" onClick={async () => {
+                if (!fp.current) return;
+                const svg = new XMLSerializer().serializeToString(fp.current);
+                const ok = download(`fingerprint-${days[0]}.svg`, svg, 'image/svg+xml');
+                setNote(ok ? 'Fingerprint saved.' : (await copy(svg)) ? 'Image code copied.' : 'Couldn’t save here.'); sound.pop();
+              }}>Save fingerprint</button>
             </div>
-          );
-        })}
-      </div>
+            {note && <p className="fine" style={{ marginTop: 8 }}>{note}</p>}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>{wrapped && <Wrapped s={s} onClose={() => setWrapped(false)} />}</AnimatePresence>
     </div>
