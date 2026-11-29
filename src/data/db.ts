@@ -58,12 +58,20 @@ export async function undo(logId: number): Promise<void> {
   await db.log.add({ blockId: cur.id, date: cur.date, at: Date.now(), action: 'undo', before: cur, after: restored });
 }
 
+/** Reject if storage doesn't answer (some embedded browsers freeze IndexedDB). */
+export function withTimeout<T>(p: Promise<T>, ms = 2500): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('storage timeout')), ms))]);
+}
+
+const LS = 'zach-os:';
 export async function getSetting<T>(key: string, fallback: T): Promise<T> {
   try {
-    const r = await db.settings.get(key);
-    return (r?.value as T) ?? fallback;
-  } catch {
-    return fallback;
-  }
+    const r = await withTimeout(db.settings.get(key));
+    if (r) return r.value as T;
+  } catch { /* fall through to the local copy */ }
+  try { const v = localStorage.getItem(LS + key); return v == null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
 }
-export const setSetting = (key: string, value: unknown) => db.settings.put({ key, value }).catch(() => undefined);
+export const setSetting = (key: string, value: unknown) => {
+  try { localStorage.setItem(LS + key, JSON.stringify(value)); } catch { /* ignore */ }
+  return db.settings.put({ key, value }).catch(() => undefined);
+};

@@ -27,7 +27,11 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
   const [summary, setSummary] = useState<Session | null>(null);
   const [lineIx, setLineIx] = useState(0);
   const wake = useRef<{ release: () => Promise<void> } | null>(null);
-  const { faceDown, supported } = useFaceDown(flipOn);
+  const { faceDown, sensor } = useFaceDown(flipOn);
+  const [armed, setArmed] = useState(false); // flip on: waiting for the phone to go face down
+  const [flipNote, setFlipNote] = useState('');
+  const flipRef = useRef(false); const downRef = useRef(false);
+  useEffect(() => { flipRef.current = flipOn && sensor === 'ready'; downRef.current = faceDown; }, [flipOn, sensor, faceDown]);
   const immersive = !!session?.runningSince;
   useEffect(() => { onImmersive(immersive); }, [immersive]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onImmersive(false), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -69,8 +73,10 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
       if (n.finished) { sound.done(); buzz([30, 60, 30, 60, 60]); finish(n); return; }
       if (phaseKind(n) === 'break') { sound.soft(); buzz([20, 80, 20]); notify('Break time', 'Stand up, stretch, drink water.'); }
       else { sound.pop(); buzz(30); notify('Back to it', `Interval ${focusIndex(n)} of ${n.intervals}`); }
-      sref.current = n;
-      setSession(n);
+      // break over but the phone is still in your hand: wait for it to go face down (counted as break, not lost)
+      const m = phaseKind(n) === 'focus' && flipRef.current && !downRef.current && n.runningSince ? tagPause(pause(n, t), BREAK_REASON) : n;
+      sref.current = m;
+      setSession(m);
     }, 500);
     return () => clearInterval(i);
   }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -79,11 +85,22 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
 
   // flip to focus: face down = run, picked up = pause and ask why
   useEffect(() => {
-    if (!flipOn || !session) return;
+    if (!flipOn) return;
+    if (armed && faceDown) { setArmed(false); startNow(); return; }
+    const s = sref.current;
+    if (!s) return;
     const t = Date.now();
-    if (faceDown && !session.runningSince) { setSession(resume(session, t)); setAskWhy(false); sound.pop(); }
-    if (!faceDown && session.runningSince && phaseKind(session) === 'focus') { setSession(pause(session, t)); setAskWhy(true); buzz(15); }
+    if (faceDown && !s.runningSince) { setSession(resume(s, t)); setAskWhy(false); sound.pop(); }
+    if (!faceDown && s.runningSince && phaseKind(s) === 'focus') { setSession(pause(s, t)); setAskWhy(true); buzz(15); sound.soft(); }
   }, [faceDown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // no motion sensor (laptop, some tablets): switch flip off and carry on with the normal timer
+  useEffect(() => {
+    if (sensor !== 'missing') return;
+    setFlipOn(false); void setSetting('flip', false);
+    setFlipNote("This device has no motion sensor, so Flip to focus is off. The timer works the normal way.");
+    if (armed) { setArmed(false); startNow(); }
+  }, [sensor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // keep the screen awake while locked in (when not flipped)
   useEffect(() => {
@@ -96,6 +113,10 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
     try { if ('Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification(title, { body }); } catch { /* unsupported */ }
   }
   function begin() {
+    if (flipOn && sensor !== 'missing') { setArmed(true); setSummary(null); sound.pop(); buzz(15); return; }
+    startNow();
+  }
+  function startNow() {
     const b = chosen;
     sound.done();
     buzz([15, 40, 15]);
@@ -124,11 +145,34 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
     else { setSession(resume(session, t)); setAskWhy(false); sound.pop(); }
   };
   const toggleFlip = async () => {
+    setFlipNote('');
     if (flipOn) { setFlipOn(false); void setSetting('flip', false); return; }
     const ok = await askMotionPermission();
-    setFlipOn(ok);
-    void setSetting('flip', ok);
+    if (!ok) { setFlipNote('Motion access was blocked. On iPhone, allow Motion & Orientation for this site, then try again.'); return; }
+    setFlipOn(true);
+    void setSetting('flip', true);
   };
+  // iPhone forgets the motion permission between visits, so ask again from the tap that starts a session
+  const lockIn = async () => { if (flipOn) await askMotionPermission(); begin(); };
+
+  // ---------- waiting for face down ----------
+  if (armed && !session) {
+    return (
+      <div className="focus armed" style={{ ['--area' as string]: area.color }}>
+        <motion.div className="flip-demo" animate={{ rotateX: [0, 0, 180, 180, 0] }} transition={{ duration: 3, repeat: Infinity, times: [0, 0.2, 0.5, 0.8, 1] }}>
+          <div className="phone"><i /></div>
+        </motion.div>
+        <h2 className="armed-t">Turn your phone face down</h2>
+        <p className="armed-s">The timer starts when it's flat on the table. Pick it up and it pauses.</p>
+        <p className="armed-s small">{chosen ? chosen.title : 'Focus session'} · {preset.label}</p>
+        {sensor === 'checking' && <p className="fine">Checking the motion sensor…</p>}
+        <div className="f-actions">
+          <button className="btn glass" onClick={() => { setArmed(false); startNow(); }}>Start without flipping</button>
+          <button className="btn quiet" onClick={() => setArmed(false)}>Cancel</button>
+        </div>
+      </div>
+    );
+  }
 
   // ---------- running ----------
   if (session) {
@@ -149,6 +193,9 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
     );
     return (
       <div className={`focus run ${kind} ${running ? 'immersive' : 'paused'}`} style={{ ['--area' as string]: kind === 'break' ? '#6FD3C7' : area.color }}>
+        {flipOn && faceDown && running && (
+          <div className="facedown" aria-live="polite"><span>{mmss(left)}</span><small>{kind === 'break' ? 'Break. Pick me up and stretch.' : 'Focusing. Pick up the phone to pause.'}</small></div>
+        )}
         <motion.div className="breath" animate={running ? { scale: [1, 1.18, 1], opacity: [0.35, 0.65, 0.35] } : { scale: 1, opacity: 0.15 }}
           transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut' }} />
         <div className="f-top">
@@ -192,7 +239,7 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
         </div>
         {!running && <button className="linkbtn on" onClick={onExit}>See today's cards while paused →</button>}
         <div className="f-flip">
-          {flipOn ? (supported ? (faceDown ? 'Face down: focusing' : 'Turn your phone face down to focus') : 'Waiting for the motion sensor…') : running ? 'Pause any time to see the rest of your day' : 'Tip: switch on Flip to focus before your next session'}
+          {flipOn ? (sensor === 'ready' ? (faceDown ? 'Face down: focusing' : kind === 'break' ? 'Break: no need to flip' : 'Put the phone face down to carry on') : 'Checking the motion sensor…') : running ? 'Pause any time to see the rest of your day' : 'Tip: switch on Flip to focus before your next session'}
         </div>
       </div>
     );
@@ -239,9 +286,11 @@ export function Focus({ block, candidates, autoStart, onAutoStarted, onFinish, o
       </div>
       <button className={`flip ${flipOn ? 'on' : ''}`} onClick={() => void toggleFlip()}>
         <span className="flip-ic"><motion.span animate={flipOn ? { rotateX: [0, 180, 180, 0] } : {}} transition={{ duration: 2.4, repeat: Infinity }}>▭</motion.span></span>
-        <span><b>Flip to focus {flipOn ? 'ON' : 'OFF'}</b><small>Phone face down starts the timer. Pick it up and it pauses and asks why.</small></span>
+        <span><b>Flip to focus</b><small>Phone face down starts the timer. Pick it up and it pauses and asks why.</small></span>
+        <span className={`toggle ${flipOn ? 'on' : ''}`}><i /></span>
       </button>
-      <motion.button whileTap={{ scale: 0.96 }} className="btn primary big lock" onClick={begin}>Lock in{chosen ? `: ${chosen.title.split(':')[0]}` : ''}</motion.button>
+      {flipNote && <p className="fine flip-note">{flipNote}</p>}
+      <motion.button whileTap={{ scale: 0.96 }} className="btn primary big lock" onClick={() => void lockIn()}>{flipOn ? 'Ready' : 'Lock in'}{chosen ? `: ${chosen.title.split(':')[0]}` : ''}</motion.button>
     </div>
   );
 }

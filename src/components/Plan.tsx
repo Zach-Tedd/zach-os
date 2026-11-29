@@ -9,20 +9,20 @@ import { weekDays } from '../core/week';
 import { copy, download } from '../core/files';
 import { sound } from '../core/feel';
 
-type Sec = 'mode' | 'budget' | 'meals' | 'data';
-interface Props { mode: string; onMode: (id: string) => void; onSay: (line: string) => void; }
+export type Sec = 'mode' | 'budget' | 'meals' | 'data';
+interface Props { mode: string; onMode: (id: string) => void; onSay: (line: string) => void; only?: Sec; }
 
-export function Plan({ mode, onMode, onSay }: Props) {
-  const [sec, setSec] = useState<Sec>('mode');
+export function Plan({ mode, onMode, onSay, only }: Props) {
+  const [sec, setSec] = useState<Sec>(only ?? 'mode');
   return (
     <div className="more">
-      <div className="seg wide" role="tablist" aria-label="Plan section">
+      {!only && <div className="seg wide" role="tablist" aria-label="Plan section">
         {(['mode', 'budget', 'meals', 'data'] as Sec[]).map((s) => (
           <button key={s} role="tab" aria-selected={sec === s} className={sec === s ? 'on' : ''} onClick={() => { setSec(s); sound.pop(); }}>
             {s === 'mode' ? 'Mode' : s === 'budget' ? 'Budget' : s === 'meals' ? 'Meals' : 'Your data'}
           </button>
         ))}
-      </div>
+      </div>}
       <AnimatePresence mode="wait">
         <motion.div key={sec} className="more-sec" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}>
           {sec === 'mode' && <ModeSec mode={mode} onMode={onMode} onSay={onSay} />}

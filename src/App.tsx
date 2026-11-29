@@ -1,38 +1,36 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { HomeGirl, activityFor, type Mood } from './components/HomeGirl';
+import { activityFor, type Mood } from './components/HomeGirl';
 import { LINES, milestoneLine } from './core/encourage';
-import { Timeline } from './components/Timeline';
-import { Dial } from './components/Dial';
-import { Sheet } from './components/Sheet';
-import { NowCard } from './components/NowCard';
+import { Today } from './components/Today';
+import { ActivitySheet } from './components/ActivitySheet';
 import { Focus } from './components/Focus';
-import { Week } from './components/Week';
-import { More } from './components/More';
-import { Plan } from './components/Plan';
-import { modeById } from './core/blocks';
+import { Me } from './components/Me';
 import { QuickAdd, type AddKind } from './components/QuickAdd';
 import { themeById } from './core/theme';
 import type { EventItem } from './core/items';
 import { applyChange, db, ensureDay, getSetting, setSetting, undo } from './data/db';
-import { type Block, end, overlapsWith, currentBlock, dayStats, makeDay, markDone, nextBlock, pushTo, shrink, skip, sortBlocks } from './core/blocks';
+import { type Block, end, overlapsWith, currentBlock, dayStats, makeDay, markDone, newBlock, nextBlock, pushTo, shrink, skip, snap, sortBlocks } from './core/blocks';
 import { areaById } from './core/areas';
 import { addDays, fmtDur, nowMinutes, prettyDate, toHHMM, todayStr } from './core/time';
+import { withTimeout } from './data/db';
 import { setSound, sound } from './core/feel';
 
-type Tab = 'today' | 'lock' | 'week' | 'plan' | 'more';
-const TABS: { id: Tab; label: string; stage: number }[] = [
-  { id: 'today', label: 'Today', stage: 1 }, { id: 'lock', label: 'Lock in', stage: 2 },
-  { id: 'week', label: 'Week', stage: 3 }, { id: 'plan', label: 'Plan', stage: 5 }, { id: 'more', label: 'More', stage: 4 },
+type Tab = 'today' | 'focus' | 'me';
+const TABS: { id: Tab; label: string; d: string }[] = [
+  { id: 'today', label: 'Today', d: 'M4 7h16M4 12h16M4 17h10' },
+  { id: 'focus', label: 'Focus', d: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2' },
+  { id: 'me', label: 'Me', d: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6' },
 ];
 
 export default function App() {
   const [date, setDate] = useState(todayStr());
   const [now, setNow] = useState(nowMinutes());
-  const [view, setView] = useState<'list' | 'dial'>('list');
   const [tab, setTab] = useState<Tab>('today');
-  const [open, setOpen] = useState<Block | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [creating, setCreating] = useState<{ date: string; start: number } | null>(null);
+  const [storageOk, setStorageOk] = useState(true);
   const [toast, setToast] = useState<{ text: string; logId?: number } | null>(null);
   const [mood, setMood] = useState<Mood>('wave');
   const [line, setLine] = useState<string>('');
@@ -44,9 +42,7 @@ export default function App() {
   const [mode, setModeState] = useState('build');
   useEffect(() => { void getSetting('mode', 'build').then((m) => setModeState(String(m))); }, []);
   const pickMode = (id: string) => { setModeState(id); void setSetting('mode', id); };
-  const [moreSec, setMoreSec] = useState<'projects' | 'events' | 'theme'>('projects');
   const [adding, setAdding] = useState<{ kind: AddKind; listen: boolean } | null>(null);
-  const press = useRef<number | null>(null);
   useEffect(() => { void getSetting('theme', 'midnight').then((t) => setTheme(String(t))); }, []);
   useEffect(() => {
     const t = themeById(theme);
@@ -59,7 +55,10 @@ export default function App() {
   // If on-device storage is blocked (some embedded previews), fall back to memory so the app still works.
   const [mem, setMem] = useState<Block[] | null>(null);
   useEffect(() => {
-    ensureDay(date).catch(() => setMem((m) => (m && m.some((b) => b.date === date) ? m : [...(m ?? []), ...makeDay(date)])));
+    withTimeout(ensureDay(date), 3000).catch(() => {
+      setStorageOk(false);
+      setMem((m) => (m && m.some((b) => b.date === date) ? m : [...(m ?? []), ...makeDay(date)]));
+    });
   }, [date]);
   const today = useRef(todayStr());
   useEffect(() => {
@@ -71,14 +70,16 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
   useEffect(() => { const t = setTimeout(() => setMood((m) => (m === 'wave' ? 'idle' : m)), 4000); return () => clearTimeout(t); }, []);
-  useEffect(() => { void getSetting('sound', true).then((v) => { setSoundOn(v); setSound(v); }); void getSetting('view', 'list').then((v) => setView(v as 'list' | 'dial')); }, []);
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(null); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
+  useEffect(() => { void getSetting('sound', true).then((v) => { setSoundOn(v); setSound(v); }); }, []);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpenId(null); setCreating(null); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 10000); return () => clearTimeout(t); }, [toast]);
 
   const dayEvents = useLiveQuery(() => db.events.where('date').equals(date).toArray().catch(() => [] as EventItem[]), [date]) ?? [];
   const raw = useLiveQuery(() => db.blocks.where('date').equals(date).toArray().catch(() => [] as Block[]), [date]);
   const blocks = useMemo(() => sortBlocks(mem ? mem.filter((b) => b.date === date) : raw ?? []), [raw, mem, date]);
   const stats = dayStats(blocks);
+  const open = openId ? blocks.find((b) => b.id === openId) ?? null : null;
+  const openBlock = (b: Block) => { setOpenId(b.id); setPeek(b); sound.pop(); };
   const cur = isToday ? currentBlock(blocks, now) : undefined;
   const nxt = isToday ? nextBlock(blocks, now) : undefined;
   const accent = cur ? areaById(cur.areaId).color : themeById(theme).vars['--base-accent'];
@@ -120,7 +121,7 @@ export default function App() {
   const react = (m: Mood, l: string, ms = 2600) => { setMood(m); setLine(l); window.setTimeout(() => setMood('idle'), ms); };
 
   const act = async (before: Block, after: Block, action: Parameters<typeof applyChange>[2], text: string, reason?: string) => {
-    setOpen(null);
+    setOpenId(null);
     if (mem) {
       setMem((m) => (m ?? []).map((b) => (b.id === after.id ? after : b)));
       setToast({ text });
@@ -151,81 +152,53 @@ export default function App() {
   };
   const onUndo = async () => { if (toast?.logId) { await undo(toast.logId); sound.pop(); setToast(null); setLine('Undone. As you were.'); } };
   const toggleSound = () => { const v = !soundOn; setSoundOn(v); setSound(v); void setSetting('sound', v); if (v) sound.pop(); };
-  const switchView = (v: 'list' | 'dial') => { setView(v); void setSetting('view', v); sound.pop(); };
+
+  // Add, edit and delete activities; goals, objectives and notes are saved quietly as you type.
+  const onSave = async (b: Block, patch: Partial<Block>) => {
+    const after: Block = { ...b, ...patch };
+    const timing = patch.start !== undefined || patch.duration !== undefined || patch.title !== undefined || patch.areaId !== undefined;
+    if (timing && patch.duration !== undefined) after.minDuration = Math.min(after.minDuration, after.duration);
+    if (mem) { setMem((m) => (m ?? []).map((x) => (x.id === b.id ? after : x))); return; }
+    if (timing) { const logId = await applyChange(b, after, 'edit'); setToast({ text: `Updated: ${after.title}`, logId }); sound.pop(); }
+    else await db.blocks.put(after).catch(() => undefined);
+  };
+  const onCreate = async (v: { title: string; areaId: string; start: number; duration: number }) => {
+    const b = newBlock(date, v);
+    setCreating(null);
+    if (mem) setMem((m) => [...(m ?? []), b]); else await db.blocks.add(b);
+    const clash = overlapsWith(b, blocks);
+    sound.done(); react('happy', clash ? `Added ${b.title}. Heads up, it overlaps ${clash.title.split(':')[0]}.` : `Added ${b.title} at ${toHHMM(b.start)}. Tap it to set objectives.`, 4000);
+    setToast({ text: `Added: ${b.title}` });
+  };
+  const onDelete = async (b: Block) => {
+    setOpenId(null);
+    if (mem) { setMem((m) => (m ?? []).filter((x) => x.id !== b.id)); return; }
+    await db.blocks.delete(b.id);
+    sound.soft(); setToast({ text: `Removed: ${b.title}` });
+  };
+  const startAdd = () => { setCreating({ date, start: isToday ? snap(now + 15, 15) : 9 * 60 }); sound.pop(); };
+  const lock = (b: Block) => { setLockBlock(b); setLockReq(Date.now()); setTab('focus'); };
 
   return (
     <div className={`app ${immersive ? 'immersive' : ''}`} style={{ ['--accent' as string]: accent }}>
-      <header className="top">
-        <div>
-          <div className="eyebrow">{isToday ? 'Today' : 'Planning'} · {prettyDate(date)}</div>
-          <h1>{tab === 'today' ? (isToday ? 'Today' : prettyDate(date).split(' ')[0]) : TABS.find((t) => t.id === tab)!.label}</h1>
-        </div>
-        <div className="top-r">
-          <button className="icon" onClick={() => { setMoreSec('theme'); setTab('more'); sound.pop(); }} aria-label="Change theme">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-1.2-1-1.5-1-2.5s.8-1.5 2-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8.5-9-8.5z M7.5 11.5h.01 M10 7.5h.01 M14.5 7.5h.01" /></svg>
-          </button>
-          <button className="icon" onClick={toggleSound} aria-label={soundOn ? 'Mute sounds' : 'Turn sounds on'}>
-            {soundOn ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z M16 9a4 4 0 0 1 0 6 M18.5 6.5a7.5 7.5 0 0 1 0 11" /></svg>
-              : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z M17 9l5 6 M22 9l-5 6" /></svg>}
-          </button>
-          <button className="mode" onClick={() => { setTab('plan'); sound.pop(); }}><i />Mode: {modeById(mode).name}</button>
-        </div>
-      </header>
-
+      {!storageOk && <div className="banner">Storage isn't available here, so changes won't be saved. Open the installed app for the real thing.</div>}
       <main>
         <AnimatePresence mode="wait">
           {tab === 'today' ? (
-            <motion.section key="today" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <HomeGirl mood={mood} line={line} accent={accent} activity={activity} />
-              {isToday && <NowCard cur={cur} next={nxt} onDone={onDone} onOpen={setOpen}
-                onLock={(b) => { setLockBlock(b); setLockReq(Date.now()); setTab('lock'); }} />}
-
-              <div className="progress">
-                <div className="pg-top"><span>{fmtDur(stats.done)} done</span><span>target {fmtDur(stats.planned)}</span></div>
-                <div className="pg-track"><motion.div className="pg-fill" animate={{ width: `${stats.pct * 100}%` }} transition={{ type: 'spring', stiffness: 120, damping: 20 }} /></div>
-              </div>
-
-              <div className="bar">
-                <div className="daynav">
-                  <button className="icon sm" onClick={() => setDate(addDays(date, -1))} aria-label="Previous day">‹</button>
-                  <button className={`linkbtn ${isToday ? 'on' : ''}`} onClick={() => setDate(todayStr())}>Today</button>
-                  <button className="icon sm" onClick={() => setDate(addDays(date, 1))} aria-label="Next day">›</button>
-                </div>
-                <div className="seg" role="tablist" aria-label="View">
-                  <button role="tab" aria-selected={view === 'list'} className={view === 'list' ? 'on' : ''} onClick={() => switchView('list')}>Timeline</button>
-                  <button role="tab" aria-selected={view === 'dial'} className={view === 'dial' ? 'on' : ''} onClick={() => switchView('dial')}>Dial</button>
-                </div>
-              </div>
-
-              {view === 'list' ? (
-                <>
-                  <p className="hint">Swipe right = done · swipe left = push · tap for more</p>
-                  <Timeline events={dayEvents} blocks={blocks} now={now} isToday={isToday} onDone={onDone} onPush={(b) => setOpen(b)} onOpen={(b) => { setOpen(b); setPeek(b); }} />
-                </>
-              ) : (
-                <Dial blocks={blocks} now={now} isToday={isToday} onOpen={(b) => { setOpen(b); setPeek(b); }} onMove={(b, s) => onPushTo(b, s)} />
-              )}
+            <motion.section key="today" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+              <Today date={date} setDate={setDate} isToday={isToday} now={now} blocks={blocks} events={dayEvents} cur={cur} nxt={nxt}
+                mood={mood} line={line} accent={accent} activity={activity} stats={stats}
+                onOpen={openBlock} onDone={onDone} onPush={openBlock} onLock={lock} onAdd={startAdd} />
             </motion.section>
-          ) : tab === 'lock' ? (
-            <motion.section key="lock" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <Focus block={lockBlock ?? cur ?? nxt} candidates={blocks} autoStart={lockReq} onAutoStarted={() => setLockReq(0)} onImmersive={setImmersive} onExit={() => setTab('today')}
+          ) : tab === 'focus' ? (
+            <motion.section key="focus" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+              <Focus block={lockBlock ?? (cur && cur.areaId !== 'rest' ? cur : blocks.find((b) => b.status === 'planned' && b.areaId !== 'rest' && end(b) > now))} candidates={blocks} autoStart={lockReq} onAutoStarted={() => setLockReq(0)} onImmersive={setImmersive} onExit={() => setTab('today')}
                 onFinish={(b) => { if (b) onDone(b); setTab('today'); }} />
             </motion.section>
-          ) : tab === 'plan' ? (
-            <motion.section key="plan" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <Plan mode={mode} onMode={pickMode} onSay={(l) => react('happy', l)} />
-            </motion.section>
-          ) : tab === 'more' ? (
-            <motion.section key={'more' + moreSec} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <More theme={theme} onTheme={pickTheme} startSection={moreSec} onAdd={(k) => setAdding({ kind: k, listen: false })} />
-            </motion.section>
-          ) : tab === 'week' ? (
-            <motion.section key="week" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <Week />
-            </motion.section>
           ) : (
-            <motion.section key={tab} className="soon" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-              <HomeGirl mood="idle" accent={accent} line={`${TABS.find((t) => t.id === tab)!.label} arrives in Stage ${TABS.find((t) => t.id === tab)!.stage}. I'm already practising.`} />
+            <motion.section key="me" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+              <Me theme={theme} onTheme={pickTheme} soundOn={soundOn} onSound={toggleSound} mode={mode} onMode={pickMode}
+                onSay={(l) => react('happy', l)} onAdd={(k) => setAdding({ kind: k, listen: false })} />
             </motion.section>
           )}
         </AnimatePresence>
@@ -240,28 +213,21 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {(tab === 'today' || tab === 'more') && !immersive && (
-        <motion.button className="fab" aria-label="Quick add: tap to type, hold to speak"
-          initial={{ scale: 0 }} animate={{ scale: 1 }} whileTap={{ scale: 0.9 }}
-          onPointerDown={() => { press.current = window.setTimeout(() => { press.current = null; setAdding({ kind: 'idea', listen: true }); sound.pop(); }, 450); }}
-          onPointerUp={() => { if (press.current) { clearTimeout(press.current); press.current = null; setAdding({ kind: 'idea', listen: false }); sound.pop(); } }}
-          onPointerLeave={() => { if (press.current) { clearTimeout(press.current); press.current = null; } }}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </motion.button>
-      )}
       <QuickAdd open={adding?.kind ?? null} listen={adding?.listen} onClose={() => setAdding(null)}
         onSaved={(k, t) => { react('happy', k === 'event' ? `Event saved: ${t}. I'll put it on your day.` : `Saved your ${k}: "${t}". Nothing gets lost now.`); setToast({ text: `Saved ${k}: ${t}` }); }} />
 
       <nav className="tabs" aria-label="Sections">
         {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => { setTab(t.id); sound.pop(); }} aria-current={tab === t.id ? 'page' : undefined}>
-            {tab === t.id && <motion.span layoutId="tabdot" className="tabdot" />}
-            {t.label}
+          <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => { setTab(t.id); sound.pop(); window.scrollTo({ top: 0 }); }} aria-current={tab === t.id ? 'page' : undefined}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.d} /></svg>
+            <span>{t.label}</span>
           </button>
         ))}
       </nav>
 
-      <Sheet block={open} onClose={() => setOpen(null)} onDone={onDone} onPushTo={onPushTo} onTomorrow={(b) => void onTomorrow(b)} onShrink={onShrink} onSkip={onSkip} />
+      <ActivitySheet block={open} creating={creating} onClose={() => { setOpenId(null); setCreating(null); }}
+        onDone={onDone} onMove={onPushTo} onTomorrow={(b) => void onTomorrow(b)} onShrink={onShrink} onSkip={onSkip}
+        onSave={(b, patch) => void onSave(b, patch)} onCreate={(v) => void onCreate(v)} onDelete={(b) => void onDelete(b)} />
     </div>
   );
 }

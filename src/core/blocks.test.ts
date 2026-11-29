@@ -48,3 +48,16 @@ describe('overlaps', () => {
     expect(overlapsWith(pushTo(d[5], 19 * 60), d.filter((x) => x.areaId === 'rest'))?.title).toMatch(/Dinner/);
   });
 });
+
+import { newBlock, objectivesDone } from './blocks';
+describe('user activities', () => {
+  it('creates an activity with a sensible minimum version', () => {
+    const b = newBlock('2026-11-30', { title: 'Gym', areaId: 'health', start: 360, duration: 60 });
+    expect(b.minDuration).toBe(20);
+    expect(b.plannedStart).toBe(360);
+  });
+  it('counts finished objectives', () => {
+    const b = { ...newBlock('d', { title: 'x', areaId: 'build', start: 0, duration: 30 }), objectives: [{ id: '1', text: 'a', done: true }, { id: '2', text: 'b', done: false }] };
+    expect(objectivesDone(b)).toBe(1);
+  });
+});

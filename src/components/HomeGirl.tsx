@@ -290,7 +290,7 @@ export function HomeGirl({ mood, line, accent = '#C6F432', activity = 'laptop', 
     <div className={`hg ${big ? 'big' : ''}`}>
       <div className="hg-stage">
         <svg viewBox="0 0 200 150" width={big ? undefined : 168} height={big ? undefined : 126} aria-hidden="true">
-          <motion.circle cx="40" cy="40" r="46" fill={accent} animate={{ opacity: act === 'sleep' ? 0.05 : [0.1, 0.18, 0.1] }} transition={loop(4)} />
+          <motion.circle cx="100" cy="82" r="64" fill={accent} animate={{ opacity: act === 'sleep' ? 0.05 : [0.1, 0.18, 0.1] }} transition={loop(4)} />
           <AnimatePresence mode="wait">
             <motion.g key={happy ? 'happy' : act} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.25 }}>
               {scene}

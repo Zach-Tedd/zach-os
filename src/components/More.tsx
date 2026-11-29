@@ -10,13 +10,13 @@ import { AreaIcon } from './icons';
 import { sound } from '../core/feel';
 import type { AddKind } from './QuickAdd';
 
-type Sec = 'projects' | 'events' | 'theme';
+export type MoreSec = 'projects' | 'events' | 'theme';
 const FILTERS: (ProjectStatus | 'all')[] = ['all', 'idea', 'planned', 'building', 'paused', 'shipped'];
 
-interface Props { theme: string; onTheme: (id: string) => void; onAdd: (k: AddKind) => void; startSection?: Sec; }
+interface Props { theme: string; onTheme: (id: string) => void; onAdd: (k: AddKind) => void; startSection?: MoreSec; only?: MoreSec; }
 
-export function More({ theme, onTheme, onAdd, startSection = 'projects' }: Props) {
-  const [sec, setSec] = useState<Sec>(startSection);
+export function More({ theme, onTheme, onAdd, startSection = 'projects', only }: Props) {
+  const [sec, setSec] = useState<MoreSec>(only ?? startSection);
   const [filter, setFilter] = useState<ProjectStatus | 'all'>('all');
   const [confirm, setConfirm] = useState<string | null>(null);
   const projects = useLiveQuery(() => db.projects.orderBy('updatedAt').reverse().toArray().catch(() => [] as Project[]), []) ?? [];
@@ -35,13 +35,13 @@ export function More({ theme, onTheme, onAdd, startSection = 'projects' }: Props
 
   return (
     <div className="more">
-      <div className="seg wide" role="tablist" aria-label="Section">
-        {(['projects', 'events', 'theme'] as Sec[]).map((s) => (
+      {!only && <div className="seg wide" role="tablist" aria-label="Section">
+        {(['projects', 'events', 'theme'] as MoreSec[]).map((s) => (
           <button key={s} role="tab" aria-selected={sec === s} className={sec === s ? 'on' : ''} onClick={() => { setSec(s); sound.pop(); }}>
             {s === 'projects' ? 'Projects & ideas' : s === 'events' ? 'Events' : 'Theme'}
           </button>
         ))}
-      </div>
+      </div>}
 
       <AnimatePresence mode="wait">
         {sec === 'projects' && (

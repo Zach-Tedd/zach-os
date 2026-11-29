@@ -13,8 +13,12 @@ export interface Block {
   minDuration: number;
   status: Status;
   skipReason?: string;
+  goal?: string;
+  objectives?: Objective[];
+  notes?: string;
 }
-export type Action = 'done' | 'push' | 'shrink' | 'skip' | 'undo' | 'move';
+export interface Objective { id: string; text: string; done: boolean; }
+export type Action = 'done' | 'push' | 'shrink' | 'skip' | 'undo' | 'move' | 'edit' | 'create' | 'delete';
 export interface LogEntry {
   id?: number;
   blockId: string;
@@ -52,6 +56,14 @@ export function makeDay(date: string, tpl: Tpl[] = BUILD_TEMPLATE): Block[] {
     return { id: uid(), date, areaId, title, start, duration, plannedStart: start, plannedDuration: duration, minDuration, status: 'planned' };
   });
 }
+
+/** A new activity the user adds by hand. */
+export function newBlock(date: string, p: { title: string; areaId: string; start: number; duration: number }): Block {
+  return { id: uid(), date, areaId: p.areaId, title: p.title, start: p.start, duration: p.duration, plannedStart: p.start,
+    plannedDuration: p.duration, minDuration: Math.max(10, Math.round(p.duration / 3 / 5) * 5), status: 'planned' };
+}
+export const objectiveId = () => uid();
+export const objectivesDone = (b: Block) => (b.objectives ?? []).filter((o) => o.done).length;
 
 export const sortBlocks = (bs: Block[]): Block[] => [...bs].sort((a, b) => a.start - b.start);
 export const end = (b: Block): number => b.start + b.duration;
