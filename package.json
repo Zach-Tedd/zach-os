@@ -1,0 +1,32 @@
+{
+  "name": "zach-os",
+  "version": "1.0.0",
+  "description": "Zach OS: a playful, offline-first app that structures your day.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "author": "Zachary Odhiambo",
+  "license": "MIT",
+  "dependencies": {
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "framer-motion": "^14.14.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "private": true
+}
