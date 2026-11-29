@@ -116,7 +116,7 @@ h1 { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 28px; margin: 0; l
 
 /* ---- Stage 1.1: richer visuals ---- */
 .hg { align-items: flex-end; margin: 0 0 12px; }
-.hg-stage { width: 168px; height: 126px; }
+.hg-stage { width: 150px; height: 150px; }
 .hg-bubble { margin-bottom: 18px; }
 .hg-confetti { position: absolute; left: 50%; top: 45%; width: 7px; height: 11px; border-radius: 2px; pointer-events: none; }
 .hg-zz { position: absolute; right: 40px; top: 6px; color: var(--soft); font-weight: 700; letter-spacing: 3px; }
@@ -290,7 +290,7 @@ h1 { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 28px; margin: 0; l
 .focus.immersive { min-height: calc(100dvh - 60px); margin-top: -40px; justify-content: space-between; }
 .f-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hg.big { flex-direction: column; align-items: center; text-align: center; gap: 4px; margin: 0; }
-.hg.big .hg-stage { width: min(92vw, 420px); height: auto; aspect-ratio: 4 / 3; }
+.hg.big .hg-stage { width: min(80vw, 340px); height: auto; aspect-ratio: 1; }
 .hg.big .hg-stage svg { width: 100%; height: 100%; }
 .hg.big .hg-bubble { margin: 0; border-radius: 16px; font-size: 15px; max-width: 360px; }
 .hg.big .hg-confetti { top: 40%; }
@@ -505,3 +505,4 @@ button.mode { color: var(--text); }
 .facedown { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #555; }
 .facedown span { font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; color: #3a3a3a; }
 .facedown small { font-size: 13px; }
+.focus .btn.primary { background: var(--area); color: #111214; }
